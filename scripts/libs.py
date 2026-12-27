@@ -275,7 +275,13 @@ def acquire_git(source: dict, operation: Path, cache: Path) -> Path:
         except OSError:
             if not bare.is_dir():
                 raise
-            shutil.rmtree(temporary)
+            def remove_readonly(function, path, error):
+                if not isinstance(error[1], PermissionError):
+                    raise error[1]
+                os.chmod(path, stat.S_IWRITE)
+                function(path)
+
+            shutil.rmtree(temporary, onerror=remove_readonly)
     require(command("git", "--git-dir", str(bare), "config", "--get", "remote.origin.url") == repository,
             "Git cache repository identity changed")
     require(command("git", "--git-dir", str(bare), "cat-file", "-t", source["revision"]) == "commit",

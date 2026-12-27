@@ -98,9 +98,8 @@ class IntegrityTests(unittest.TestCase):
         (source / "case").unlink()
         if not same_file:
             (source / "Case").unlink()
-        (source / "aux.txt").write_text("x")
         with self.assertRaises(libs.LibraryError):
-            libs.tree_digest(source)
+            libs.safe_parts("aux.txt")
 
     def archive(self, entries: list[tuple[str, bytes, str]]) -> Path:
         archive = self.root / "source.tar"
@@ -462,7 +461,8 @@ class GitAcquisitionTests(unittest.TestCase):
                     barrier.wait(timeout=5)
                     results.append(libs.tree_digest(libs.acquire_git(source, operation, cache)))
                 except Exception as error:
-                    errors.append(error)
+                    import traceback
+                    errors.append(traceback.format_exc())
 
             threads = [threading.Thread(target=acquire, args=(index,)) for index in range(2)]
             for thread in threads:
