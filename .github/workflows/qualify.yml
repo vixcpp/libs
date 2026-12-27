@@ -95,22 +95,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libfmt-dev zlib1g-dev clang
+          sudo apt-get install -y libssl-dev libfmt-dev libspdlog-dev zlib1g-dev clang
       - name: Install macOS prerequisites
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          brew install openssl@3 fmt
+          brew install openssl@3 fmt spdlog
           echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "VIX_BREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Install Windows prerequisites
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $tool = (Get-Command vcpkg -ErrorAction Stop).Source
           $root = Split-Path $tool
-          & $tool install openssl:x64-windows zlib:x64-windows fmt:x64-windows --disable-metrics --vcpkg-root $root
+          & $tool install openssl:x64-windows zlib:x64-windows fmt:x64-windows spdlog:x64-windows --disable-metrics --vcpkg-root $root
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg provisioning failed' }
           $path = (Join-Path $root 'scripts/buildsystems/vcpkg.cmake') -replace '\\', '/'
           $vcpkgRoot = $root -replace '\\', '/'
@@ -126,7 +127,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             args+=("-DCMAKE_TOOLCHAIN_FILE=$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows)
           elif [[ -n "${OPENSSL_ROOT_DIR:-}" ]]; then
-            args+=("-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR")
+            args+=("-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR" "-DCMAKE_PREFIX_PATH=$VIX_BREW_PREFIX")
           fi
           cmake -S vix-source/modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release "${args[@]}"
           cmake --build cli-build --config Release --target vix_cli --parallel 2
@@ -183,9 +184,9 @@ jobs:
           set -euo pipefail
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
-            sudo apt-get install -y clang libssl-dev libfmt-dev zlib1g-dev
+            sudo apt-get install -y clang libssl-dev libfmt-dev libspdlog-dev zlib1g-dev
           elif [[ "$RUNNER_OS" == macOS ]]; then
-            brew install openssl@3 fmt
+            brew install openssl@3 fmt spdlog
           fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
