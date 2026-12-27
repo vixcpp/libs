@@ -664,7 +664,8 @@ def affected(base: str) -> list[str]:
         changed = command("git", "diff", "--name-only", base, "HEAD", cwd=ROOT).splitlines()
     except LibraryError:
         return names
-    if any(path.startswith(("scripts/", "tests/", ".github/workflows/")) or path == ".gitignore" for path in changed):
+    if any(path.startswith(("scripts/", "tests/", ".github/workflows/")) or
+           path in {".gitignore", ".gitattributes"} for path in changed):
         return names
     selected = {path.split("/", 1)[0] for path in changed if path.split("/", 1)[0] in names}
     while True:

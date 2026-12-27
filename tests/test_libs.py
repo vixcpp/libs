@@ -341,6 +341,12 @@ class RecipeTests(unittest.TestCase):
         self.write("beta")
         self.assertEqual(libs.discover(), ["alpha", "beta"])
 
+    def test_shared_integrity_policy_selects_all_recipes(self):
+        self.write("alpha")
+        self.write("beta")
+        with mock.patch.object(libs, "command", return_value=".gitattributes\n"):
+            self.assertEqual(libs.affected("base"), ["alpha", "beta"])
+
     def test_rejects_credentials_unknown_fields_and_moving_ref(self):
         for index, (extra, url) in enumerate([
             ("unknown = 1\n", "https://example.invalid/library.git"),
