@@ -196,7 +196,7 @@ def main() -> None:
             raise RuntimeError(f"Intentional GoogleTest failure was not observed in {profile}")
         run(logs, f"consumer-warm-{profile.lower()}", [vix, "build", "--jobs", "4", *(["--release"] if profile == "Release" else [])], consumer, env)
         results[f"consumer_{profile.lower()}"] = "passed"
-        if profile == "Debug" and sys.platform.startswith("linux"):
+        if profile == "Debug" and sys.platform.startswith(("linux", "darwin")):
             for mode in ("asan", "ubsan", "san", "tsan"):
                 label = f"consumer-sanitizer-{mode}"
                 process = subprocess.run([vix, "test", "--" + mode], cwd=consumer, env=env,
