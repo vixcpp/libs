@@ -134,6 +134,7 @@ class IntegrityTests(unittest.TestCase):
             [("../escape", b"x", "file")],
             [("/absolute", b"x", "file")],
             [("safe", b"../outside", "link")],
+            [("link", b"folder", "link"), ("link/file", b"x", "file")],
             [("hard", b"safe", "hardlink")],
             [("A", b"x", "file"), ("a", b"y", "file")],
             [("dir/../escape", b"x", "file")],
@@ -148,6 +149,16 @@ class IntegrityTests(unittest.TestCase):
         archive = self.archive([("root", b"file instead of directory", "file")])
         with self.assertRaises(libs.LibraryError):
             libs.safe_extract_tar(archive, self.root / "invalid-root", "root")
+
+    def test_archive_allows_symlinked_workspace_ancestor(self):
+        real = self.root / "real"
+        real.mkdir()
+        linked = self.root / "linked"
+        linked.symlink_to(real, target_is_directory=True)
+        archive = self.archive([("file", b"upstream bytes", "file")])
+        out = linked / "upstream"
+        libs.safe_extract_tar(archive, out)
+        self.assertEqual((out / "file").read_bytes(), b"upstream bytes")
 
     def test_archive_preserves_bytes_and_modes(self):
         archive = self.archive([("src/tool", b"\x00\r\n", "file"), ("src/link", b"tool", "link")])

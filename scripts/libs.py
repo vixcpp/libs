@@ -230,8 +230,10 @@ def safe_extract_tar(archive: Path, target: Path, prefix: str = "") -> set[str]:
             count += 1
             require(count <= MAX_FILES, "Archive exceeds entry limit")
             destination = target.joinpath(*PurePosixPath(name).parts)
-            require(all(not parent.is_symlink() for parent in destination.parents if parent != target.parent),
-                    f"Archive entry traverses a link: {name}")
+            parent = destination.parent
+            while parent != target.parent:
+                require(not parent.is_symlink(), f"Archive entry traverses a link: {name}")
+                parent = parent.parent
             if member.isdir():
                 destination.mkdir(parents=True, exist_ok=True)
             elif member.issym():
