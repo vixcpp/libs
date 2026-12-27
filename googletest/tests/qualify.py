@@ -123,6 +123,13 @@ def require_msvc(root: Path) -> None:
         raise RuntimeError("Native Windows qualification did not select MSVC")
 
 
+def ctest_passed_count(report: str) -> int:
+    match = re.search(r"100% tests passed(?:, 0 tests failed)? out of (\d+)", report)
+    if not match or int(match.group(1)) == 0:
+        raise RuntimeError("Upstream test count was not confirmed")
+    return int(match.group(1))
+
+
 def main() -> None:
     if os.name == "posix":
         import resource
@@ -148,14 +155,14 @@ def main() -> None:
     (workspace / "invalid-registry.toml").write_text("invalid Registry configuration [")
     vix = str(args.vix)
     results = {}
-    lockfile_tests = run(logs, "registry-lockfile-contract",
+    contract_tests = run(logs, "package-contract",
                          [sys.executable, "-m", "unittest", "discover", "-s",
                           str(Path(__file__).parent), "-p", "test_*.py", "-v"],
                          Path(__file__).resolve().parents[2], env)
-    count = re.search(r"Ran (\d+) tests?", lockfile_tests)
+    count = re.search(r"Ran (\d+) tests?", contract_tests)
     if not count or int(count.group(1)) == 0:
-        raise RuntimeError("Registry lockfile contract tests did not execute")
-    results["registry_lockfile_tests"] = int(count.group(1))
+        raise RuntimeError("Package contract tests did not execute")
+    results["package_contract_tests"] = int(count.group(1))
     for profile in profiles:
         flags = ["--release"] if profile == "Release" else []
         run(logs, f"native-{profile.lower()}", [vix, "build", "--jobs", "4", *flags], args.source, env)
@@ -214,10 +221,7 @@ def main() -> None:
             "--parallel", "4"], workspace, env)
         report = run(logs, f"upstream-test-{profile.lower()}", ["ctest", "--test-dir", str(build),
             "-C", profile, "--output-on-failure", "--parallel", "4", "--no-tests=error"], workspace, env)
-        match = re.search(r"(\d+)% tests passed, 0 tests failed out of (\d+)", report)
-        if not match or int(match.group(2)) == 0:
-            raise RuntimeError(f"Upstream test count was not confirmed in {profile}")
-        results[f"upstream_{profile.lower()}_tests"] = int(match.group(2))
+        results[f"upstream_{profile.lower()}_tests"] = ctest_passed_count(report)
     (workspace / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results, sort_keys=True))
 
