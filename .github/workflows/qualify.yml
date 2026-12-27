@@ -178,6 +178,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - name: Test common infrastructure on this platform
+        run: python -m unittest discover -s tests -v
       - name: Install qualification prerequisites
         shell: bash
         run: |
@@ -207,18 +209,19 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then test "$(uname -m)" = x86_64; fi
           if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; fi
           if [[ -n "$COMPILER" ]]; then echo "CXX=$COMPILER" >> "$GITHUB_ENV"; export CXX="$COMPILER"; fi
-          if [[ "$RUNNER_OS" == Windows ]]; then vix="$PWD/vix-artifact/vix.exe";
-          else vix="$PWD/vix-artifact/vix"; chmod +x "$vix"; fi
-          python - <<'PY' > artifact-inputs.txt
-          import json
+          if [[ "$RUNNER_OS" == Windows ]]; then vix="vix-artifact/vix.exe";
+          else vix="vix-artifact/vix"; chmod +x "$vix"; fi
+          export VIX_BIN="$vix"
+          python - <<'PY'
+          import json, os, subprocess, sys
           item = json.load(open('prepared-artifact/evidence.json', encoding='utf-8'))
-          print(item['prepared_tree_sha256'])
-          print(item['bundle_sha256'])
+          command = [sys.executable, 'scripts/libs.py', 'qualify', os.environ['PACKAGE'],
+                     '--bundle', 'prepared-artifact/prepared.tar',
+                     '--digest', item['prepared_tree_sha256'], '--bundle-sha', item['bundle_sha256'],
+                     '--workspace', os.environ['RUNNER_TEMP'] + '/vix-libs',
+                     '--vix', os.environ['VIX_BIN'], '--profile', os.environ['PROFILE']]
+          raise SystemExit(subprocess.call(command))
           PY
-          mapfile -t hashes < artifact-inputs.txt
-          python scripts/libs.py qualify "$PACKAGE" --bundle prepared-artifact/prepared.tar \
-            --digest "${hashes[0]}" --bundle-sha "${hashes[1]}" \
-            --workspace "$RUNNER_TEMP/vix-libs" --vix "$vix" --profile "$PROFILE"
       - name: Collect qualification evidence
         if: always()
         shell: bash
