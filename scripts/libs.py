@@ -381,9 +381,14 @@ def acquire_archive(source: dict, operation: Path, cache: Path) -> Path:
 def new_operation(workspace: Path) -> Path:
     operations = workspace / "operations"
     operations.mkdir(parents=True, exist_ok=True)
-    operation = operations / uuid.uuid4().hex
-    operation.mkdir()
-    return operation
+    for _ in range(32):
+        operation = operations / uuid.uuid4().hex[:16]
+        try:
+            operation.mkdir()
+        except FileExistsError:
+            continue
+        return operation
+    raise LibraryError("Could not allocate a unique operation directory")
 
 
 def validate_manifests(name: str, source: dict) -> None:

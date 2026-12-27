@@ -35,6 +35,15 @@ class IntegrityTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_operation_directories_retry_collisions_without_long_paths(self):
+        values = [mock.Mock(hex="a" * 32), mock.Mock(hex="a" * 32), mock.Mock(hex="b" * 32)]
+        with mock.patch.object(libs.uuid, "uuid4", side_effect=values):
+            first = libs.new_operation(self.root)
+            second = libs.new_operation(self.root)
+        self.assertNotEqual(first, second)
+        self.assertEqual(len(first.name), 16)
+        self.assertEqual(len(second.name), 16)
+
     def test_tree_digest_is_stable_across_copy_and_timestamp(self):
         source = self.root / "source"
         source.mkdir()
