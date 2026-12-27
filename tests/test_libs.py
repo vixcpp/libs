@@ -538,8 +538,12 @@ class PublicationTests(unittest.TestCase):
             operation.mkdir()
             source_evidence = {"operation": str(operation), "upstream": str(upstream),
                                "source_tree_sha256": source_digest, "executable_paths": []}
-            with mock.patch.object(libs, "fetch", return_value=source_evidence):
-                outcomes.append(libs.prepare("sample", self.root / "workspace"))
+            original_mask = os.umask(0o002 if index == 0 else 0o022)
+            try:
+                with mock.patch.object(libs, "fetch", return_value=source_evidence):
+                    outcomes.append(libs.prepare("sample", self.root / "workspace"))
+            finally:
+                os.umask(original_mask)
             self.assertEqual((operation / "prepared" / "upstream" / "LICENSE").read_text(), "Fixture license\n")
             self.assertFalse((operation / "prepared" / "build").exists())
         self.assertEqual(outcomes[0]["prepared_tree_sha256"], outcomes[1]["prepared_tree_sha256"])

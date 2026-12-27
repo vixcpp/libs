@@ -447,7 +447,9 @@ def prepare(name: str, workspace: Path) -> dict:
             info.mtime = 0
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            if info.isfile():
+            if info.isdir():
+                info.mode = 0o755
+            elif info.isfile():
                 info.mode = 0o755 if relative in executable_paths else 0o644
             if info.isfile():
                 with path.open("rb") as source_stream:
