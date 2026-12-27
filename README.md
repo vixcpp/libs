@@ -42,7 +42,7 @@ Every operation has a separate workspace under `operations/`. Verified download 
 
 Add a directory with a pinned `source.toml`, native Vix manifests, and `tests/qualify.py` plus `tests/verify.py`. The common tool discovers recipes without a code change. The qualification workflow selects changed packages and their known in-repository consumers; common infrastructure changes select all packages. The preparation job transfers one verified source bundle to the platform jobs, which check its digest before building. A documentation-only change can skip package builds.
 
-The daily update workflow checks stable upstream tags and proposes version, commit, tree, and digest changes in a Pull Request. It does not publish or modify `main` directly. License changes, changed source layout, and existing patches require manual review. Update Pull Requests run the qualification workflow.
+Linux Debug qualification also runs ASan, UBSan, SAN, and TSan consumers. If the host ThreadSanitizer runtime rejects even a minimal independent program with an unexpected memory mapping, the result is recorded as unavailable rather than qualified. The daily update workflow checks stable upstream tags and proposes version, commit, tree, and digest changes in a Pull Request. It does not publish or modify `main` directly. License changes, changed source layout, and existing patches require manual review. Update Pull Requests run the qualification workflow.
 
 ## Publication limits
 

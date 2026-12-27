@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,10 +18,8 @@ def run(logs: Path, label: str, args: list[str], cwd: Path, env: dict[str, str],
     result = subprocess.run(args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=1200)
     (logs / f"{label}.log").write_text(result.stdout)
-    if expected == 0 and result.returncode != 0:
+    if result.returncode != expected:
         raise RuntimeError(f"{label} failed with status {result.returncode}; see {logs / (label + '.log')}")
-    if expected != 0 and result.returncode == 0:
-        raise RuntimeError(f"{label} unexpectedly succeeded")
     return result.stdout
 
 
@@ -102,6 +101,21 @@ int main(int argc, char** argv) {
     return consumer
 
 
+def tsan_runtime_unavailable(workspace: Path, env: dict[str, str]) -> bool:
+    probe = workspace / "tsan-runtime-probe.cpp"
+    probe.write_text("int main() { return 0; }\n")
+    executable = workspace / "tsan-runtime-probe"
+    compiler = shlex.split(env.get("CXX", "c++"))
+    compiled = subprocess.run([*compiler, "-fsanitize=thread", str(probe), "-o", str(executable)],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    if compiled.returncode:
+        return False
+    executed = subprocess.run([str(executable)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=120)
+    (workspace / "logs" / "tsan-runtime-probe.log").write_text(executed.stdout)
+    return executed.returncode != 0 and "ThreadSanitizer: unexpected memory mapping" in executed.stdout
+
+
 def main() -> None:
     if os.name == "posix":
         import resource
@@ -149,9 +163,28 @@ def main() -> None:
                          consumer, env)
             if not re.search(r"Running [1-9][0-9]* test", output):
                 raise RuntimeError(f"{label} did not execute a GoogleTest case in {profile}")
-        run(logs, f"consumer-failure-{profile.lower()}", [vix, "run", "expected-failure", *(["--release"] if profile == "Release" else ["--diagnostics=off"])], consumer, env, expected=1)
+        failed = run(logs, f"consumer-failure-{profile.lower()}", [vix, "run", "expected-failure",
+                     *(["--release"] if profile == "Release" else ["--diagnostics=off"])],
+                     consumer, env, expected=1)
+        if "[  FAILED  ] ExpectedFailure.PropagatesStatus" not in failed or "program exited with status 1" not in failed:
+            raise RuntimeError(f"Intentional GoogleTest failure was not observed in {profile}")
         run(logs, f"consumer-warm-{profile.lower()}", [vix, "build", "--jobs", "4", *(["--release"] if profile == "Release" else [])], consumer, env)
         results[f"consumer_{profile.lower()}"] = "passed"
+        if profile == "Debug" and sys.platform.startswith("linux"):
+            for mode in ("asan", "ubsan", "san", "tsan"):
+                label = f"consumer-sanitizer-{mode}"
+                process = subprocess.run([vix, "test", "--" + mode], cwd=consumer, env=env,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         text=True, timeout=1200)
+                (logs / (label + ".log")).write_text(process.stdout)
+                match = re.search(r"Finished (\d+) passed, (\d+) failed", process.stdout)
+                if process.returncode == 0 and match and (int(match.group(1)), int(match.group(2))) == (4, 0):
+                    results[f"sanitizer_{mode}"] = "passed"
+                elif mode == "tsan" and "ThreadSanitizer: unexpected memory mapping" in process.stdout and \
+                        tsan_runtime_unavailable(workspace, env):
+                    results[f"sanitizer_{mode}"] = "unavailable: host ThreadSanitizer memory mapping"
+                else:
+                    raise RuntimeError(f"{mode} consumer qualification failed; see {logs / (label + '.log')}")
     upstream = args.source / "upstream"
     for profile in profiles:
         build = workspace / f"upstream-build-{profile.lower()}"
