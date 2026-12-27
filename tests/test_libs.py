@@ -134,6 +134,12 @@ class IntegrityTests(unittest.TestCase):
                 archive = self.archive(entries)
                 with self.assertRaises(libs.LibraryError):
                     libs.safe_extract_tar(archive, self.root / f"out-{index}")
+        archive = self.archive([("root//entry", b"bad", "file")])
+        with self.assertRaises(libs.LibraryError):
+            libs.safe_extract_tar(archive, self.root / "invalid-prefix", "root")
+        archive = self.archive([("root", b"file instead of directory", "file")])
+        with self.assertRaises(libs.LibraryError):
+            libs.safe_extract_tar(archive, self.root / "invalid-root", "root")
 
     def test_archive_preserves_bytes_and_modes(self):
         archive = self.archive([("src/tool", b"\x00\r\n", "file"), ("src/link", b"tool", "link")])
@@ -162,6 +168,8 @@ class IntegrityTests(unittest.TestCase):
             [("../escape", b"bad", None)],
             [("Case", b"one", None), ("case", b"two", None)],
             [("link", b"../escape", stat.S_IFLNK)],
+            [("/", b"", None)],
+            [("root//entry", b"bad", None)],
         ]
         for index, entries in enumerate(cases):
             with self.subTest(index=index):
@@ -180,7 +188,7 @@ class IntegrityTests(unittest.TestCase):
                 operation = self.root / f"zip-operation-{index}"
                 operation.mkdir()
                 source = {"url": "https://example.invalid/archive.zip", "sha256": digest,
-                          "strip-prefix": "", "tree-sha256": "0" * 64}
+                          "strip-prefix": "root" if index == 4 else "", "tree-sha256": "0" * 64}
                 with self.assertRaises(libs.LibraryError):
                     libs.acquire_archive(source, operation, cache)
 

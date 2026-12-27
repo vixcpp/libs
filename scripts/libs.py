@@ -216,8 +216,12 @@ def safe_extract_tar(archive: Path, target: Path, prefix: str = "") -> set[str]:
             name = member.name.removeprefix("./")
             if prefix:
                 require(name == prefix or name.startswith(prefix + "/"), f"Unexpected archive root: {name}")
-                name = name[len(prefix):].lstrip("/")
+                if name == prefix:
+                    require(member.isdir(), f"Archive root is not a directory: {name}")
+                    continue
+                name = name[len(prefix) + 1:]
             if not name:
+                require(member.isdir() and member.name in (".", "./"), "Invalid archive root entry")
                 continue
             safe_parts(name)
             folded = portable_key(name)
@@ -334,12 +338,14 @@ def acquire_archive(source: dict, operation: Path, cache: Path) -> Path:
         with zipfile.ZipFile(archive) as stream:
             seen: set[str] = set()
             for entry in stream.infolist():
-                name = entry.filename.rstrip("/")
+                name = entry.filename[:-1] if entry.is_dir() else entry.filename
                 prefix = source["strip-prefix"]
                 require(not prefix or name == prefix or name.startswith(prefix + "/"), f"Unexpected archive root: {name}")
-                name = name[len(prefix):].lstrip("/") if prefix else name
-                if not name:
+                if prefix and name == prefix:
+                    require(entry.is_dir(), f"Archive root is not a directory: {name}")
                     continue
+                name = name[len(prefix) + 1:] if prefix else name
+                require(bool(name), "Invalid ZIP root entry")
                 safe_parts(name)
                 require(portable_key(name) not in seen, f"Archive path collision: {name}")
                 seen.add(portable_key(name))
