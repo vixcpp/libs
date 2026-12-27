@@ -116,6 +116,13 @@ def tsan_runtime_unavailable(workspace: Path, env: dict[str, str]) -> bool:
     return executed.returncode != 0 and "ThreadSanitizer: unexpected memory mapping" in executed.stdout
 
 
+def require_msvc(root: Path) -> None:
+    compiler_files = list((root / ".vix" / "build").rglob("CMakeCXXCompiler.cmake"))
+    if not compiler_files or any('set(CMAKE_CXX_COMPILER_ID "MSVC")' not in path.read_text()
+                                 for path in compiler_files):
+        raise RuntimeError("Native Windows qualification did not select MSVC")
+
+
 def main() -> None:
     if os.name == "posix":
         import resource
@@ -152,6 +159,8 @@ def main() -> None:
     for profile in profiles:
         flags = ["--release"] if profile == "Release" else []
         run(logs, f"native-{profile.lower()}", [vix, "build", "--jobs", "4", *flags], args.source, env)
+        if os.name == "nt":
+            require_msvc(args.source)
         results[f"native_{profile.lower()}"] = "passed"
     consumer = create_consumer(args.prepared, workspace, env)
     run(logs, "consumer-update", [vix, "update"], consumer, env)
@@ -161,6 +170,8 @@ def main() -> None:
         flags = ["--release"] if profile == "Release" else ["--diagnostics=off"]
         run(logs, f"consumer-build-{profile.lower()}", [vix, "build", "--jobs", "4",
             *(["--release"] if profile == "Release" else [])], consumer, env)
+        if os.name == "nt":
+            require_msvc(consumer)
         tested = run(logs, f"consumer-tests-{profile.lower()}", [vix, "test", *flags], consumer, env)
         require_count = re.search(r"Finished (\d+) passed, (\d+) failed", tested)
         if not require_count or (int(require_count.group(1)), int(require_count.group(2))) != (4, 0):

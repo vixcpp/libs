@@ -180,6 +180,17 @@ jobs:
           python-version: '3.12'
       - name: Test common infrastructure on this platform
         run: python -m unittest discover -s tests -v
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Select MSVC for native package qualification
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = Get-Command cl.exe -ErrorAction Stop
+          Write-Host "Native compiler: $($compiler.Source)"
+          Add-Content $env:GITHUB_ENV 'CXX=cl'
       - name: Install qualification prerequisites
         shell: bash
         run: |
