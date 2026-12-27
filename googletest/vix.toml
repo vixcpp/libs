@@ -1,0 +1,42 @@
+format = 1
+
+[project]
+name = "googletest"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "gtest"
+kind = "static"
+sources = ["upstream/googletest/src/gtest-all.cc"]
+
+[targets.includes]
+public = ["upstream/googletest/include"]
+private = ["upstream/googletest"]
+
+[[targets]]
+name = "gtest_main"
+kind = "static"
+sources = ["upstream/googletest/src/gtest_main.cc"]
+
+[targets.uses]
+public = ["gtest"]
+
+[[targets]]
+name = "gmock"
+kind = "static"
+sources = ["upstream/googlemock/src/gmock-all.cc"]
+
+[targets.includes]
+public = ["upstream/googlemock/include"]
+private = ["upstream/googlemock"]
+
+[targets.uses]
+public = ["gtest"]
+
+[[targets]]
+name = "gmock_main"
+kind = "static"
+sources = ["upstream/googlemock/src/gmock_main.cc"]
+
+[targets.uses]
+public = ["gmock"]

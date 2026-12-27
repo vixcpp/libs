@@ -1,0 +1,148 @@
+name: Publish qualified Vix Library
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Reviewed package name
+        required: true
+        type: string
+      qualification_run:
+        description: Successful main-branch qualification workflow run ID
+        required: true
+        type: string
+      execute:
+        description: Publish after the protected environment approval
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify qualification and publication gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ inputs.package }}
+          RUN_ID: ${{ inputs.qualification_run }}
+          EXECUTE: ${{ inputs.execute }}
+          PUBLISH_ENABLED: ${{ vars.REGISTRY_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid qualification run ID' >&2; exit 1; }
+          python scripts/libs.py validate "$PACKAGE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/qualifying-run.json"
+          python - <<'PY'
+          import json, os, sys
+          run = json.load(open(os.environ['RUNNER_TEMP'] + '/qualifying-run.json', encoding='utf-8'))
+          expected = os.environ['GITHUB_SHA']
+          valid = (run.get('status') == 'completed' and run.get('conclusion') == 'success' and
+                   run.get('head_sha') == expected and run.get('head_branch') == 'main' and
+                   run.get('event') == 'push' and run.get('name') == 'Qualify Vix Libraries' and
+                   run.get('head_repository', {}).get('full_name') == 'vixcpp/libs')
+          if not valid:
+              sys.exit('Qualification must be a successful push workflow for this exact main commit')
+          PY
+          if [[ "$EXECUTE" == true && "$PUBLISH_ENABLED" != true ]]; then
+            echo 'Protected Registry publication is not enabled by repository administration.' >&2
+            exit 1
+          fi
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "prepared-$PACKAGE" --dir "$RUNNER_TEMP/prepared"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name vix-cli-linux --dir "$RUNNER_TEMP/vix-cli"
+          chmod +x "$RUNNER_TEMP/vix-cli/vix"
+          test "$(cat "$RUNNER_TEMP/vix-cli/vix-source-sha.txt")" = df6e3412dee0113b9ea91dc335aa8ebd130a566b
+          python - <<'PY' > "$RUNNER_TEMP/artifact-hashes.txt"
+          import json, os
+          item = json.load(open(os.environ['RUNNER_TEMP'] + '/prepared/evidence.json', encoding='utf-8'))
+          if item['package'] != os.environ['PACKAGE']:
+              raise SystemExit('Prepared artifact package mismatch')
+          print(item['prepared_tree_sha256'])
+          print(item['bundle_sha256'])
+          PY
+          mapfile -t hashes < "$RUNNER_TEMP/artifact-hashes.txt"
+          python scripts/libs.py publish "$PACKAGE" --bundle "$RUNNER_TEMP/prepared/prepared.tar" \
+            --digest "${hashes[0]}" --bundle-sha "${hashes[1]}" \
+            --workspace "$RUNNER_TEMP/preflight" --vix "$RUNNER_TEMP/vix-cli/vix" \
+            --qualification-run "$RUN_ID"
+
+  publish:
+    needs: preflight
+    if: inputs.execute
+    runs-on: ubuntu-24.04
+    environment: registry-publish
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Download exactly qualified artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ inputs.package }}
+          RUN_ID: ${{ inputs.qualification_run }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "prepared-$PACKAGE" --dir "$RUNNER_TEMP/prepared"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name vix-cli-linux --dir "$RUNNER_TEMP/vix-cli"
+          chmod +x "$RUNNER_TEMP/vix-cli/vix"
+          test "$(cat "$RUNNER_TEMP/vix-cli/vix-source-sha.txt")" = df6e3412dee0113b9ea91dc335aa8ebd130a566b
+          python - <<'PY' > "$RUNNER_TEMP/artifact-hashes.txt"
+          import json, os
+          item = json.load(open(os.environ['RUNNER_TEMP'] + '/prepared/evidence.json', encoding='utf-8'))
+          if item['package'] != os.environ['PACKAGE']:
+              raise SystemExit('Prepared artifact package mismatch')
+          print(item['prepared_tree_sha256'])
+          print(item['bundle_sha256'])
+          PY
+      - name: Publish through Vix
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIX_REGISTRY_TOKEN: ${{ secrets.VIX_REGISTRY_TOKEN }}
+          PACKAGE: ${{ inputs.package }}
+          RUN_ID: ${{ inputs.qualification_run }}
+        run: |
+          set -euo pipefail
+          mapfile -t hashes < "$RUNNER_TEMP/artifact-hashes.txt"
+          python scripts/libs.py publish "$PACKAGE" --bundle "$RUNNER_TEMP/prepared/prepared.tar" \
+            --digest "${hashes[0]}" --bundle-sha "${hashes[1]}" \
+            --workspace "$RUNNER_TEMP/publication" --vix "$RUNNER_TEMP/vix-cli/vix" \
+            --qualification-run "$RUN_ID" --execute
+
+  verify:
+    needs: publish
+    if: inputs.execute
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Obtain qualified Vix executable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.qualification_run }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name vix-cli-linux --dir "$RUNNER_TEMP/vix-cli"
+          chmod +x "$RUNNER_TEMP/vix-cli/vix"
+      - name: Install the published package from a clean Registry state
+        shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          python scripts/libs.py verify "$PACKAGE" --vix "$RUNNER_TEMP/vix-cli/vix" \
+            --workspace "$RUNNER_TEMP/registry-verification"

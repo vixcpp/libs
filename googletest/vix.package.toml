@@ -1,0 +1,33 @@
+format = 1
+
+[package]
+source = "registry"
+registry = "vix"
+publisher = "libs"
+name = "googletest"
+version = "1.17.0"
+description = "GoogleTest and GoogleMock C++ testing libraries"
+license = "BSD-3-Clause"
+repository = "https://github.com/google/googletest"
+homepage = "https://google.github.io/googletest/"
+keywords = ["testing", "gtest", "gmock"]
+
+[integration]
+type = "native-vix"
+include-roots = ["upstream/googletest/include", "upstream/googlemock/include"]
+
+[[exports]]
+name = "gtest"
+project-target = "gtest"
+
+[[exports]]
+name = "gtest-main"
+project-target = "gtest_main"
+
+[[exports]]
+name = "gmock"
+project-target = "gmock"
+
+[[exports]]
+name = "gmock-main"
+project-target = "gmock_main"

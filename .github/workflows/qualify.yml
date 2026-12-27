@@ -1,0 +1,246 @@
+name: Qualify Vix Libraries
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VIX_SOURCE_SHA: df6e3412dee0113b9ea91dc335aa8ebd130a566b
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.selection.outputs.packages }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Test common infrastructure
+        run: python -m unittest discover -s tests -v
+      - name: Select affected packages
+        id: selection
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
+        run: |
+          set -euo pipefail
+          packages="$(python scripts/libs.py select --base "$BASE_SHA")"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    needs: discover
+    if: needs.discover.outputs.packages != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.discover.outputs.packages) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Prepare one verified source
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          set -euo pipefail
+          python scripts/libs.py prepare "$PACKAGE" --workspace "$RUNNER_TEMP/vix-libs" > result.json
+          mkdir -p artifact
+          python - <<'PY'
+          import json, shutil
+          result = json.load(open('result.json', encoding='utf-8'))
+          shutil.copyfile(result['bundle'], 'artifact/prepared.tar')
+          shutil.copyfile('result.json', 'artifact/evidence.json')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prepared-${{ matrix.package }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-vix:
+    needs: discover
+    if: needs.discover.outputs.packages != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux
+            os: ubuntu-24.04
+          - id: windows
+            os: windows-2022
+          - id: mac-arm
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: vixcpp/vix
+          ref: ${{ env.VIX_SOURCE_SHA }}
+          submodules: recursive
+          path: vix-source
+      - name: Install Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libfmt-dev zlib1g-dev clang
+      - name: Install macOS prerequisites
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          brew install openssl@3 fmt
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Install Windows prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tool = (Get-Command vcpkg -ErrorAction Stop).Source
+          $root = Split-Path $tool
+          & $tool install openssl:x64-windows zlib:x64-windows fmt:x64-windows --disable-metrics --vcpkg-root $root
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg provisioning failed' }
+          $path = (Join-Path $root 'scripts/buildsystems/vcpkg.cmake') -replace '\\', '/'
+          $vcpkgRoot = $root -replace '\\', '/'
+          Add-Content $env:GITHUB_ENV "VIX_VCPKG_TOOLCHAIN=$path"
+          Add-Content $env:GITHUB_ENV "VIX_VCPKG_ROOT=$vcpkgRoot"
+      - name: Build pinned Vix CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(-DVIX_CLI_BUILD_TESTS=OFF -DVIX_REQUESTS_BUILD_TESTS=OFF
+                -DVIX_REQUESTS_BUILD_EXAMPLES=OFF -DVIX_CORE_WITH_UI=OFF
+                -DVIX_CORE_FETCH_UI=OFF -DVIX_CORE_WITH_MYSQL=OFF)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            args+=("-DCMAKE_TOOLCHAIN_FILE=$VIX_VCPKG_TOOLCHAIN" -DVCPKG_TARGET_TRIPLET=x64-windows)
+          elif [[ -n "${OPENSSL_ROOT_DIR:-}" ]]; then
+            args+=("-DOPENSSL_ROOT_DIR=$OPENSSL_ROOT_DIR")
+          fi
+          cmake -S vix-source/modules/cli -B cli-build -DCMAKE_BUILD_TYPE=Release "${args[@]}"
+          cmake --build cli-build --config Release --target vix_cli --parallel 2
+          mkdir -p artifact
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            for candidate in cli-build/Release/vix.exe cli-build/vix.exe cli-build/bin/Release/vix.exe; do
+              if [[ -f "$candidate" ]]; then cp "$candidate" artifact/vix.exe; break; fi
+            done
+            test -f artifact/vix.exe
+            cp "$VIX_VCPKG_ROOT"/installed/x64-windows/bin/*.dll artifact/
+            artifact/vix.exe --version
+          else
+            for candidate in cli-build/vix cli-build/bin/vix cli-build/Release/vix; do
+              if [[ -f "$candidate" ]]; then cp "$candidate" artifact/vix; break; fi
+            done
+            test -f artifact/vix
+            artifact/vix --version
+          fi
+          test "$(git -C vix-source rev-parse HEAD)" = "$VIX_SOURCE_SHA"
+          printf '%s\n' "$VIX_SOURCE_SHA" > artifact/vix-source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vix-cli-${{ matrix.id }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+  qualify:
+    needs: [discover, prepare, build-vix]
+    if: needs.discover.outputs.packages != '[]'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.discover.outputs.packages) }}
+        platform: [linux-gcc-debug, linux-gcc-release, linux-clang-debug, linux-clang-release, windows-debug, windows-release, mac-arm-debug, mac-arm-release]
+        include:
+          - { platform: linux-gcc-debug, os: ubuntu-24.04, vix-platform: linux, compiler: g++, profile: Debug }
+          - { platform: linux-gcc-release, os: ubuntu-24.04, vix-platform: linux, compiler: g++, profile: Release }
+          - { platform: linux-clang-debug, os: ubuntu-24.04, vix-platform: linux, compiler: clang++, profile: Debug }
+          - { platform: linux-clang-release, os: ubuntu-24.04, vix-platform: linux, compiler: clang++, profile: Release }
+          - { platform: windows-debug, os: windows-2022, vix-platform: windows, compiler: '', profile: Debug }
+          - { platform: windows-release, os: windows-2022, vix-platform: windows, compiler: '', profile: Release }
+          - { platform: mac-arm-debug, os: macos-15, vix-platform: mac-arm, compiler: '', profile: Debug }
+          - { platform: mac-arm-release, os: macos-15, vix-platform: mac-arm, compiler: '', profile: Release }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install qualification prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y clang libssl-dev libfmt-dev zlib1g-dev
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            brew install openssl@3 fmt
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-${{ matrix.package }}
+          path: prepared-artifact
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: vix-cli-${{ matrix.vix-platform }}
+          path: vix-artifact
+      - name: Qualify verified source on native toolchain
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+          PROFILE: ${{ matrix.profile }}
+          COMPILER: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then test "$(uname -m)" = x86_64; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; fi
+          if [[ -n "$COMPILER" ]]; then echo "CXX=$COMPILER" >> "$GITHUB_ENV"; export CXX="$COMPILER"; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then vix="$PWD/vix-artifact/vix.exe";
+          else vix="$PWD/vix-artifact/vix"; chmod +x "$vix"; fi
+          python - <<'PY' > artifact-inputs.txt
+          import json
+          item = json.load(open('prepared-artifact/evidence.json', encoding='utf-8'))
+          print(item['prepared_tree_sha256'])
+          print(item['bundle_sha256'])
+          PY
+          mapfile -t hashes < artifact-inputs.txt
+          python scripts/libs.py qualify "$PACKAGE" --bundle prepared-artifact/prepared.tar \
+            --digest "${hashes[0]}" --bundle-sha "${hashes[1]}" \
+            --workspace "$RUNNER_TEMP/vix-libs" --vix "$vix" --profile "$PROFILE"
+      - name: Collect qualification evidence
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, shutil
+          destination = Path('qualification-evidence')
+          destination.mkdir()
+          operations = Path(os.environ['RUNNER_TEMP']) / 'vix-libs' / 'operations'
+          if operations.exists():
+              for source in operations.rglob('*'):
+                  if source.is_file() and (source.name in {'results.json', 'evidence.json'} or
+                                           source.parent.name == 'logs'):
+                      relative = source.relative_to(operations)
+                      target = destination / relative
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copyfile(source, target)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: evidence-${{ matrix.package }}-${{ matrix.platform }}
+          path: qualification-evidence/
+          if-no-files-found: warn
+          retention-days: 14

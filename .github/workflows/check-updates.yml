@@ -1,0 +1,73 @@
+name: Check upstream library updates
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  propose:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Test infrastructure
+        run: python -m unittest discover -s tests -v
+      - name: Verify upstream tags and propose reviewed recipe changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/libs.py propose-updates --workspace "$RUNNER_TEMP/vix-libs-updates" > proposals.json
+          if [[ "$(python -c 'import json; print(len(json.load(open("proposals.json"))))')" == 0 ]]; then
+            echo 'No stable upstream update is available.'
+            exit 0
+          fi
+          branch="automation/upstream-${GITHUB_RUN_ID}"
+          git switch -c "$branch"
+          git config user.name 'vix-libraries-bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- '*/source.toml' '*/vix.package.toml'
+          git diff --cached --check
+          git commit -m 'chore(libs): propose verified upstream updates'
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          python - <<'PY' > "$RUNNER_TEMP/proposal-body.txt"
+          import json
+          print('Verified upstream version proposals. Qualification runs on this pull request.\n')
+          for item in json.load(open('proposals.json', encoding='utf-8')):
+              print(f"- {item['package']}: {item['from']} → {item['to']} ({item['revision']})")
+          print('\nReview licensing, API changes, source layout, and the complete qualification matrix before merging.')
+          PY
+          gh pr create --base main --head "$branch" \
+            --title 'chore(libs): propose verified upstream updates' \
+            --body-file "$RUNNER_TEMP/proposal-body.txt"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  cleanup:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'automation/upstream-')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Remove merged temporary update branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^automation/upstream-[0-9]+$ ]] || exit 1
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
