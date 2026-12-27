@@ -214,11 +214,16 @@ jobs:
           export VIX_BIN="$vix"
           python - <<'PY'
           import json, os, subprocess, sys
+          from pathlib import Path
           item = json.load(open('prepared-artifact/evidence.json', encoding='utf-8'))
+          workspace = Path(os.environ['RUNNER_TEMP']) / 'vix-libs'
+          if os.name == 'nt':
+              # The pinned Vix CLI cannot reopen materialized files beyond legacy Windows path limits.
+              workspace = Path(os.environ['RUNNER_TEMP']).parent / 'v'
           command = [sys.executable, 'scripts/libs.py', 'qualify', os.environ['PACKAGE'],
                      '--bundle', 'prepared-artifact/prepared.tar',
                      '--digest', item['prepared_tree_sha256'], '--bundle-sha', item['bundle_sha256'],
-                     '--workspace', os.environ['RUNNER_TEMP'] + '/vix-libs',
+                     '--workspace', str(workspace),
                      '--vix', os.environ['VIX_BIN'], '--profile', os.environ['PROFILE']]
           raise SystemExit(subprocess.call(command))
           PY
@@ -231,7 +236,9 @@ jobs:
           import os, shutil
           destination = Path('qualification-evidence')
           destination.mkdir()
-          operations = Path(os.environ['RUNNER_TEMP']) / 'vix-libs' / 'operations'
+          temporary = Path(os.environ['RUNNER_TEMP'])
+          workspace = temporary.parent / 'v' if os.name == 'nt' else temporary / 'vix-libs'
+          operations = workspace / 'operations'
           if operations.exists():
               for source in operations.rglob('*'):
                   if source.is_file() and (source.name in {'results.json', 'evidence.json'} or
