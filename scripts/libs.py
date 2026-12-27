@@ -523,7 +523,7 @@ def qualify(name: str, evidence: dict, vix: Path, profile: str = "Both") -> dict
     started = time.monotonic()
     command(sys.executable, str(test), "--vix", str(vix.resolve()), "--source", str(build),
             "--prepared", str(prepared),
-            "--workspace", str(operation / "qualification"), "--profile", profile, cwd=ROOT, timeout=3600)
+            "--workspace", str(operation / "q"), "--profile", profile, cwd=ROOT, timeout=3600)
     require(tree_digest(prepared, set(evidence["executable_paths"])) == evidence["prepared_tree_sha256"],
             "Qualified source was modified")
     evidence.update({"qualified": True, "vix_version": command(str(vix), "--version"),

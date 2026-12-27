@@ -35,7 +35,7 @@ def create_consumer(source: Path, workspace: Path, env: dict[str, str]) -> Path:
                     "-c", "user.email=libs@example.invalid", "commit", "-qm", "qualification source"],
                    check=True, env=env)
     revision = subprocess.check_output(["git", "-C", str(package), "rev-parse", "HEAD"], text=True).strip()
-    consumer = workspace / "consumer"
+    consumer = workspace / "c"
     consumer.mkdir()
     (consumer / "helper.cpp").write_text("int fixture_value() { return 42; }\n")
     (consumer / "gtest_custom.cpp").write_text('''#include <gtest/gtest.h>
