@@ -4,8 +4,31 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import tomllib
+
+
+def verify_lockfile(path: Path, alias: str, version: str) -> None:
+    if not path.is_file():
+        raise RuntimeError("Registry installation did not create a lockfile")
+    with path.open("rb") as stream:
+        lock = tomllib.load(stream)
+    roots = [root for root in lock.get("roots", []) if root.get("alias") == alias]
+    if len(roots) != 1:
+        raise RuntimeError("Registry lockfile has no unique root for the requested package")
+    declared = roots[0].get("declared", {})
+    expected = {"source": "registry", "registry": "vix", "publisher": "libs",
+                "name": "googletest", "exact": version}
+    if any(declared.get(key) != value for key, value in expected.items()):
+        raise RuntimeError("Registry lockfile does not preserve the exact requested requirement")
+    nodes = [node for node in lock.get("nodes", []) if node.get("id") == roots[0].get("node")]
+    if len(nodes) != 1 or any(nodes[0].get(key) != value for key, value in
+                              {"source": "registry", "registry": "vix", "publisher": "libs",
+                               "name": "googletest", "version": version}.items()):
+        raise RuntimeError("Registry lockfile resolved an unexpected package version")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", nodes[0].get("digest", "")):
+        raise RuntimeError("Registry lockfile lacks a canonical content digest")
 
 
 def main() -> None:
@@ -48,6 +71,7 @@ def main() -> None:
         text += f'\n[[tests]]\nname = "{target}"\ntarget = "{target}"\n'
     manifest.write_text(text)
     execute("install")
+    verify_lockfile(project / "vix.lock", alias, args.version)
     execute("build", "--release")
     tested = execute("test", "--release")
     if "Finished 2 passed, 0 failed" not in tested:

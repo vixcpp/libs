@@ -141,6 +141,14 @@ def main() -> None:
     (workspace / "invalid-registry.toml").write_text("invalid Registry configuration [")
     vix = str(args.vix)
     results = {}
+    lockfile_tests = run(logs, "registry-lockfile-contract",
+                         [sys.executable, "-m", "unittest", "discover", "-s",
+                          str(Path(__file__).parent), "-p", "test_*.py", "-v"],
+                         Path(__file__).resolve().parents[2], env)
+    count = re.search(r"Ran (\d+) tests?", lockfile_tests)
+    if not count or int(count.group(1)) == 0:
+        raise RuntimeError("Registry lockfile contract tests did not execute")
+    results["registry_lockfile_tests"] = int(count.group(1))
     for profile in profiles:
         flags = ["--release"] if profile == "Release" else []
         run(logs, f"native-{profile.lower()}", [vix, "build", "--jobs", "4", *flags], args.source, env)
